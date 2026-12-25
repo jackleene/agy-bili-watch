@@ -13,7 +13,7 @@ If this plugin is not configured yet (missing ASR backend or first-time setup), 
 ### Step 1: Fetch compact transcript + timestamped sprite paths (1 command, 0 images)
 
 ```powershell
-python "<PLUGIN_ROOT>/bili_watch_cli.py" fetch "<VIDEO_URL_OR_BVID>"
+python -B "<PLUGIN_ROOT>/bili_watch_cli.py" --cache-dir "./.bili_cache" fetch "<VIDEO_URL_OR_BVID>"
 ```
 
 - Automatically handles `b23.tv` short links, `?p=N` multi-P videos, local cache reuse, and subtitle waterfall (`Bilibili WBI AI/CC` -> `yt-dlp CC` -> `pluggable ASR` with automatic title/desc context prompt).
@@ -28,7 +28,7 @@ Only for PPT, code, chart, UI, or visual-evidence requests:
 ### Step 3: On-demand frame capture, direct export & low-token verification
 
 ```powershell
-python "<PLUGIN_ROOT>/bili_watch_cli.py" frames "<VIDEO_URL_OR_BVID>" --at "01:25,06:40" --out "<TARGET_DIR>" --names "01_summary,02_chart"
+python -B "<PLUGIN_ROOT>/bili_watch_cli.py" --cache-dir "./.bili_cache" frames "<VIDEO_URL_OR_BVID>" --at "01:25,06:40" --out "<TARGET_DIR>" --names "01_summary,02_chart"
 ```
 
 - **Direct export**: when the user asks to save screenshots to a specific folder, pass `--out "<TARGET_DIR>"` (and optional `--names "01_summary,02_chart"`) so frames export directly without extra copy/rename turns.
@@ -40,12 +40,12 @@ python "<PLUGIN_ROOT>/bili_watch_cli.py" frames "<VIDEO_URL_OR_BVID>" --at "01:2
 
 - **Embed screenshots inline** in Markdown reports using relative paths (`![caption](./01_filename.jpg)`) under their matching sections, and keep filenames concise.
 - **Avoid bare ASCII `~` for numeric ranges** in Markdown prose/tables (use `–` or `～`, e.g. `5–15 秒`, `13%～25%`), because GFM parses two `~` in the same line as strikethrough.
-- **Stay strictly inside scope**: only read/write the user-specified output directory and `bili-watch` cache; do NOT recursively scan unrelated parent workspaces or leave temporary files behind.
+- **Stay strictly inside scope**: always pass `--cache-dir "./.bili_cache"` (with `python -B`) so all cache writes and image/subtitle reads stay inside the current workspace with zero writes to `<PLUGIN_ROOT>`. Only read/write the user-specified output directory and `./.bili_cache`; in Git repositories, never commit `.bili_cache/` (add to `.gitignore` or remove when done), and do NOT recursively scan unrelated parent workspaces or leave temporary files behind.
 
 ## Diagnostics & Safety Rules
 
-- Health check: `python "<PLUGIN_ROOT>/bili_watch_cli.py" check`
-- Optional cache override: pass `--cache-dir "<DIR>"` before `fetch` / `frames` if needed.
+- Health check: `python -B "<PLUGIN_ROOT>/bili_watch_cli.py" check`
+- Optional cache override: keep `--cache-dir "./.bili_cache"` by default; pass a different `--cache-dir "<DIR>"` before `fetch` / `frames` only when the user requests another cache location.
 - **Never** read `<PLUGIN_ROOT>/config.local.json`, **never** ask the user to paste `SESSDATA` or API keys into chat, and **never** echo secret values.
 - If the user asks about enabling 1080p frames or AI subtitles, warn them **never to use their main Bilibili account** (use a disposable secondary account only via OS user env `BILI_SESSDATA`, and keep Bilibili domains `DIRECT` in proxy rules).
 - Keep usage personal and low-volume; rely on local cache for follow-up questions on the same video.

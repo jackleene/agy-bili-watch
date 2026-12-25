@@ -47,15 +47,15 @@
 
 #### 4. 想在终端里手动跑
 ```bash
-# 1. 拉取文字稿 + 带时间戳缩略图 + 弹幕（看过的视频会自动复用本地缓存）
-python bili_watch_cli.py fetch "https://www.bilibili.com/video/BV1xx411c7mD"
+# 1. 拉取文字稿 + 带时间戳缩略图 + 弹幕（看过的视频会自动复用本地缓存；加 --cache-dir "./.bili_cache" 可将缓存留在当前工作区）
+python -B bili_watch_cli.py --cache-dir "./.bili_cache" fetch "https://www.bilibili.com/video/BV1xx411c7mD"
 
 # 2. 按指定时间点截清晰图（免下整片；可选 --out / --names 直接导出到目标文件夹）
-python bili_watch_cli.py frames "BV1xx411c7mD" --at "01:25,06:40"
-python bili_watch_cli.py frames "BV1xx411c7mD" --at "00:52,01:08,02:30" --out "./shots" --names "01_费率,02_总量,03_对比"
+python -B bili_watch_cli.py --cache-dir "./.bili_cache" frames "BV1xx411c7mD" --at "01:25,06:40"
+python -B bili_watch_cli.py --cache-dir "./.bili_cache" frames "BV1xx411c7mD" --at "00:52,01:08,02:30" --out "./shots" --names "01_费率,02_总量,03_对比"
 
 # 3. 检查本机依赖、语音模型和 Cookie 状态（不会打印密钥）
-python bili_watch_cli.py check
+python -B bili_watch_cli.py check
 ```
 
 **项目里自带了什么？**
