@@ -1,0 +1,12 @@
+{
+  "name": "bili-watch",
+  "displayName": "AGY Bili Watch",
+  "version": "0.1.0",
+  "description": "让 AntiGravity (Gemini) 帮你看 B 站视频：极省额度的 Bilibili 视频理解插件（CC/AI 字幕、可插拔本地 Whisper、免登录雪碧图、按需 1080P 定点截帧）。",
+  "repository": "https://github.com/jackleene/agy-bili-watch",
+  "suggestedPrompts": [
+    "帮我看一下这个 B 站视频并总结核心要点：",
+    "看这个 B 站教程视频，结合画面里的代码/PPT 给我讲清楚：",
+    "检查一下 bili-watch 当前的 Whisper 后端和依赖环境状态"
+  ]
+}

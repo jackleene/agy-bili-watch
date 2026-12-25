@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "bili-watch": {
+      "command": "python",
+      "args": ["-m", "bili_watch.mcp_server"],
+      "cwd": "/path/to/bili-watch"
+    }
+  }
+}

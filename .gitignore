@@ -1,0 +1,22 @@
+# Local secrets, personal maintenance notes, and machine-specific paths (NEVER commit)
+config.local.json
+LOCAL_HANDOFF.md
+.env
+mcp_config.json
+
+# Runtime caches & outputs
+.bili_cache/
+bili_watch_out/
+*.wav
+*.m4a
+*.mp4
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.venv/
+venv/

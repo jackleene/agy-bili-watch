@@ -1,0 +1,42 @@
+{
+  "cache_dir": ".bili_cache",
+  "bilibili": {
+    "sessdata": "",
+    "max_sprite_sheets": 6,
+    "max_danmaku": 3000,
+    "default_frame_height": 1080
+  },
+  "asr": {
+    "backend": "whisper_cpp",
+    "language": "auto",
+    "prompt": "以下是普通话的句子，包含标点符号。",
+    "backends": {
+      "whisper_cpp": {
+        "executable": "/path/to/whisper-cli-or-main",
+        "model": "/path/to/ggml-large-v3-turbo.bin",
+        "extra_args": ["-fa"],
+        "threads": 4
+      },
+      "faster_whisper": {
+        "model": "large-v3-turbo",
+        "device": "auto",
+        "compute_type": "auto"
+      },
+      "openai_whisper": {
+        "executable": "whisper",
+        "model": "turbo",
+        "extra_args": []
+      },
+      "openai_api": {
+        "base_url": "https://api.openai.com/v1",
+        "api_key": "",
+        "api_key_env": "OPENAI_API_KEY",
+        "model": "whisper-1"
+      },
+      "custom_cmd": {
+        "command": "",
+        "output_mode": "srt_file"
+      }
+    }
+  }
+}

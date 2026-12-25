@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agy-bili-watch"
+version = "0.1.0"
+description = "让 AntiGravity (Gemini) 帮你看 B 站视频 — 极省额度的 Bilibili 视频理解插件（Skill + MCP 双入口，本地 Whisper / 免登录雪碧图 / 定点 1080P 截帧）。"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+keywords = ["antigravity", "gemini", "bilibili", "video", "agent", "skill", "mcp", "whisper", "yt-dlp"]
+dependencies = [
+    "yt-dlp>=2025.1.1",
+]
+
+[project.urls]
+Repository = "https://github.com/jackleene/agy-bili-watch"
+
+[project.optional-dependencies]
+mcp = [
+    "mcp>=1.0",
+]
+faster-whisper = [
+    "faster-whisper>=1.0",
+]
+ffmpeg = [
+    "imageio-ffmpeg>=0.5",
+]
+
+[project.scripts]
+bili-watch = "bili_watch.cli:main"
+bili-watch-mcp = "bili_watch.mcp_server:main"
+
+[tool.setuptools.packages.find]
+include = ["bili_watch*"]
