@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agy-bili-watch"
-version = "0.2.0"
+version = "0.2.1"
 description = "让 AntiGravity (Gemini) 帮你看 B 站视频 — 极省额度的 Bilibili 视频理解插件（Skill + MCP 双入口，本地 Whisper / 免登录雪碧图 / 定点 1080P 截帧）。"
 readme = "README.md"
 license = { text = "MIT" }

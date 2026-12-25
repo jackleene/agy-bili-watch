@@ -1,7 +1,7 @@
 {
   "name": "bili-watch",
   "displayName": "AGY Bili Watch",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "让 AntiGravity (Gemini) 帮你看 B 站视频：极省额度的 Bilibili 视频理解插件（CC/AI 字幕、可插拔本地 Whisper、免登录雪碧图、按需 1080P 定点截帧）。",
   "repository": "https://github.com/jackleene/agy-bili-watch",
   "suggestedPrompts": [
