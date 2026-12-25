@@ -50,6 +50,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "backend": "whisper_cpp",
         "language": "auto",
         "prompt": "以下是普通话的句子，包含标点符号。",
+        "context_prompt": True,
         "backends": {
             "whisper_cpp": {
                 "executable": "",

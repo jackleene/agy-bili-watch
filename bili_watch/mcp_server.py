@@ -83,6 +83,10 @@ def build_server():
         video: str,
         timestamps: str,
         max_height: int = 1080,
+        out_dir: str = "",
+        names: str = "",
+        contact_sheet: bool = True,
+        force: bool = False,
     ) -> str:
         """Capture crisp frames at 1-8 specific timestamps without downloading the full video.
 
@@ -90,11 +94,22 @@ def build_server():
             video: Bilibili URL, b23.tv short link, BV id, or av id.
             timestamps: Comma-separated timestamps like '01:20,05:45,12:10'.
             max_height: Max video height (1080p when SESSDATA is set; auto-falls back in guest mode).
+            out_dir: Optional target directory to export captured JPGs directly.
+            names: Optional comma-separated filenames matching timestamps order when out_dir is set.
+            contact_sheet: Generate a 1-image labeled preview sheet when capturing 2+ frames.
+            force: Re-capture frames even if already cached.
         """
         try:
             cfg = load_config()
             res = capture_video_frames(
-                video, timestamps=timestamps, cfg=cfg, max_height=max_height
+                video,
+                timestamps=timestamps,
+                cfg=cfg,
+                max_height=max_height,
+                export_dir=out_dir or None,
+                names=names or None,
+                contact_sheet=contact_sheet,
+                force=force,
             )
             return render_frames_report(res)
         except Exception as exc:

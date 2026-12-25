@@ -17,7 +17,9 @@ import http.cookiejar
 import json
 import os
 import re
+import struct
 import subprocess
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -627,14 +629,249 @@ def count_sprite_cells(
     return last or None
 
 
+def jpeg_dimensions(path: Path) -> tuple[int, int] | None:
+    """Read (width, height) from a JPEG file header using stdlib only."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) < 4 or data[0:2] != b"\xff\xd8":
+        return None
+    idx = 2
+    n = len(data)
+    while idx + 4 <= n:
+        if data[idx] != 0xFF:
+            idx += 1
+            continue
+        while idx < n and data[idx] == 0xFF:
+            idx += 1
+        if idx >= n:
+            break
+        marker = data[idx]
+        idx += 1
+        if marker in (0xD8, 0xD9, 0x01) or (0xD0 <= marker <= 0xD7):
+            continue
+        if idx + 2 > n:
+            break
+        seg_len = struct.unpack(">H", data[idx : idx + 2])[0]
+        if seg_len < 2 or idx + seg_len > n:
+            break
+        if marker in (
+            0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+            0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
+        ):
+            if idx + 7 <= n:
+                height, width = struct.unpack(">HH", data[idx + 3 : idx + 7])
+                return (width, height)
+            break
+        idx += seg_len
+    return None
+
+
+def _find_overlay_font() -> str | None:
+    """Locate a crisp sans/monospace font for ffmpeg drawtext across OSes."""
+    candidates: list[str]
+    if sys.platform == "win32":
+        win_dir = os.environ.get("WINDIR", r"C:\Windows")
+        candidates = [
+            f"{win_dir}/Fonts/consolab.ttf",
+            f"{win_dir}/Fonts/arialbd.ttf",
+            f"{win_dir}/Fonts/consola.ttf",
+            f"{win_dir}/Fonts/arial.ttf",
+        ]
+    elif sys.platform == "darwin":
+        candidates = [
+            "/System/Library/Fonts/Menlo.ttc",
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/Library/Fonts/Arial Bold.ttf",
+            "/Library/Fonts/Arial.ttf",
+        ]
+    else:
+        candidates = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        ]
+    for cand in candidates:
+        if Path(cand).is_file():
+            return Path(cand).as_posix()
+    return None
+
+
+def _ff_escape_fontfile(path_posix: str) -> str:
+    return path_posix.replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
+
+
+def _ff_escape_text(text: str) -> str:
+    return (
+        text.replace("\\", r"\\")
+        .replace(":", r"\:")
+        .replace("'", r"\'")
+        .replace("%", r"\%")
+    )
+
+
+def normalize_sprite_index(
+    raw_index: list[Any] | None,
+    total_cells: int | None,
+    duration: int = 0,
+) -> list[int]:
+    """Normalize Bilibili videoshot `index` into a per-cell second array.
+
+    Bilibili's `/x/player/videoshot?index=1` typically prefixes a sentinel `0`,
+    returning `[0, 0, 5, 10, ...]` of length `active_cells + 1`.
+    """
+    cleaned: list[int] = []
+    if raw_index:
+        for v in raw_index:
+            try:
+                cleaned.append(max(0, int(round(float(v)))))
+            except (TypeError, ValueError):
+                continue
+
+    if cleaned:
+        if (
+            total_cells
+            and len(cleaned) == total_cells + 1
+            and cleaned[0] == 0
+        ):
+            cleaned = cleaned[1:]
+        elif len(cleaned) >= 2 and cleaned[0] == 0 and cleaned[1] == 0:
+            cleaned = cleaned[1:]
+        if total_cells and len(cleaned) > total_cells:
+            cleaned = cleaned[:total_cells]
+        if total_cells and len(cleaned) < total_cells:
+            step = (
+                (cleaned[-1] - cleaned[-2])
+                if len(cleaned) >= 2 and cleaned[-1] > cleaned[-2]
+                else max(1, int(round(duration / max(total_cells, 1))))
+            )
+            while len(cleaned) < total_cells:
+                cleaned.append(cleaned[-1] + step)
+        return cleaned
+
+    if total_cells and total_cells > 0 and duration > 0:
+        return [
+            int(round(k * duration / total_cells)) for k in range(total_cells)
+        ]
+    return []
+
+
+def annotate_sprite_sheet(
+    path: Path,
+    x_len: int,
+    y_len: int,
+    cell_timestamps: list[int],
+    sheet_offset: int,
+    fallback_cell_size: tuple[int, int] = (0, 0),
+) -> bool:
+    """Burn crisp mm:ss timestamp badges into the top-left of active sprite cells."""
+    ff = find_ffmpeg()
+    if not ff or not cell_timestamps:
+        return False
+
+    dims = jpeg_dimensions(path)
+    if dims:
+        img_w, img_h = dims
+    elif fallback_cell_size[0] > 0 and fallback_cell_size[1] > 0:
+        img_w = fallback_cell_size[0] * x_len
+        img_h = fallback_cell_size[1] * y_len
+    else:
+        return False
+
+    per_sheet = x_len * y_len
+    end_idx = min(len(cell_timestamps), sheet_offset + per_sheet)
+    if end_idx <= sheet_offset:
+        return False
+
+    cell_w = img_w / x_len
+    cell_h = img_h / y_len
+    fontsize = max(14, min(48, int(round(cell_h * 0.145))))
+    pad_x = max(4, int(round(cell_w * 0.015)))
+    pad_y = max(3, int(round(cell_h * 0.02)))
+    border = max(3, int(round(fontsize * 0.16)))
+
+    font = _find_overlay_font()
+    font_arg = f"fontfile='{_ff_escape_fontfile(font)}':" if font else ""
+
+    filters: list[str] = []
+    for k in range(end_idx - sheet_offset):
+        sec = cell_timestamps[sheet_offset + k]
+        cx = k % x_len
+        cy = k // x_len
+        x_pos = int(round(cx * cell_w)) + pad_x
+        y_pos = int(round(cy * cell_h)) + pad_y
+        label = _ff_escape_text(fmt_ts(sec))
+        filters.append(
+            f"drawtext={font_arg}text='{label}':x={x_pos}:y={y_pos}:"
+            f"fontsize={fontsize}:fontcolor=white:box=1:boxcolor=black@0.78:"
+            f"boxborderw={border}"
+        )
+
+    if not filters:
+        return False
+
+    script_path = path.with_suffix(".drawtext.ff")
+    tmp_out = path.with_name(f"{path.stem}._ts{path.suffix}")
+    try:
+        script_path.write_text(",\n".join(filters), encoding="utf-8")
+        # FFmpeg 7+ uses -/filter:v <file>; older versions use -filter_script:v <file>
+        for opt_flag in ("-/filter:v", "-filter_script:v"):
+            proc = subprocess.run(
+                [
+                    ff,
+                    "-y",
+                    "-v",
+                    "error",
+                    "-i",
+                    str(path),
+                    opt_flag,
+                    str(script_path),
+                    "-q:v",
+                    "3",
+                    str(tmp_out),
+                ],
+                capture_output=True,
+                timeout=90,
+            )
+            if proc.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 0:
+                tmp_out.replace(path)
+                return True
+        return False
+    except Exception:
+        return False
+    finally:
+        for p in (script_path, tmp_out):
+            if p.is_file():
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+
+
+def load_sprites_meta(out_dir: Path) -> dict[str, Any]:
+    meta_path = out_dir / "sprites_meta.json"
+    if not meta_path.is_file():
+        return {}
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def fetch_sprites(
     bvid: str,
     cid: int,
     out_dir: Path,
     client: BiliClient,
     max_sheets: int = 6,
+    duration: int = 0,
+    annotate_timestamps: bool = True,
 ) -> tuple[list[Path], int | None, tuple[int, int]]:
-    """Download Bilibili progress-bar sprite contact sheets (login-free)."""
+    """Download Bilibili progress-bar sprite contact sheets (login-free)
+    and optionally burn exact per-cell mm:ss timestamps onto each cell."""
     resp = client.get_json(
         f"{API_BASE}/x/player/videoshot",
         params={
@@ -650,6 +887,10 @@ def fetch_sprites(
     imgs = dt.get("image") or []
     x_len = int(dt.get("img_x_len") or 10)
     y_len = int(dt.get("img_y_len") or 10)
+    x_size = int(dt.get("img_x_size") or 0)
+    y_size = int(dt.get("img_y_size") or 0)
+    raw_index = dt.get("index") or []
+
     saved: list[Path] = []
     for i, url in enumerate(imgs[:max_sheets], 1):
         full_url = ("https:" + url) if url.startswith("//") else url
@@ -660,7 +901,46 @@ def fetch_sprites(
             saved.append(dst)
         except Exception:
             continue
+
     total_cells = count_sprite_cells(saved, x_len, y_len) if saved else None
+    cell_timestamps = normalize_sprite_index(
+        raw_index, total_cells=total_cells, duration=duration
+    )
+    if total_cells is None and cell_timestamps:
+        total_cells = len(cell_timestamps)
+
+    annotated = False
+    if annotate_timestamps and saved and cell_timestamps:
+        per_sheet = x_len * y_len
+        ok_all = True
+        for idx, sp_path in enumerate(saved):
+            ok_sheet = annotate_sprite_sheet(
+                sp_path,
+                x_len=x_len,
+                y_len=y_len,
+                cell_timestamps=cell_timestamps,
+                sheet_offset=idx * per_sheet,
+                fallback_cell_size=(x_size, y_size),
+            )
+            ok_all = ok_all and ok_sheet
+        annotated = ok_all
+
+    if saved:
+        meta_payload = {
+            "grid": [x_len, y_len],
+            "active_cells": total_cells,
+            "timestamps_annotated": annotated,
+            "index_source": "bilibili_api" if raw_index else "interpolated",
+            "cell_timestamps": cell_timestamps,
+        }
+        try:
+            (out_dir / "sprites_meta.json").write_text(
+                json.dumps(meta_payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
     return saved, total_cells, (x_len, y_len)
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -18,16 +19,78 @@ from .bilibili import (
     fetch_subtitles_wbi,
     fetch_subtitles_ytdlp,
     fmt_ts,
+    load_sprites_meta,
     parse_video_ref,
 )
 from .config import find_ffmpeg, find_ytdlp, load_config
-from .frames import capture_frames, parse_timestamps
+from .frames import capture_frames, parse_names, parse_timestamps
+
+
+_ASCII_TERM_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9._+-]{1,28}\b")
+_TERM_STOPWORDS = {
+    "http", "https", "www", "com", "cn", "net", "org", "bilibili", "b23", "tv",
+    "video", "html", "htm", "mp4", "jpg", "png", "the", "and", "for", "with",
+    "this", "that", "from", "are", "was", "were", "have", "has", "not", "you",
+    "your", "all", "can", "will", "just", "more", "than", "vs",
+}
+
+
+def build_asr_context_prompt(
+    base_prompt: str,
+    meta: dict[str, Any],
+    max_chars: int = 200,
+) -> str:
+    """Enrich ASR initial prompt with video title and proper nouns from metadata.
+
+    Keeps the final prompt concise (<= max_chars) so Whisper models stay well
+    within their ~224-token prompt window while accurately spelling English
+    model names, acronyms, and domain terms mentioned in the video.
+    """
+    base = (base_prompt or "").strip()
+    title = re.sub(r"\s+", " ", str(meta.get("title") or "")).strip()
+    part = re.sub(r"\s+", " ", str(meta.get("part_title") or "")).strip()
+    desc = re.sub(r"\s+", " ", str(meta.get("desc") or "")).strip()
+
+    source_text = " ".join(x for x in (title, part, desc) if x)
+    terms: list[str] = []
+    seen: set[str] = set()
+    for m in _ASCII_TERM_RE.finditer(source_text):
+        tok = m.group(0).strip("._+-")
+        low = tok.lower()
+        if (
+            len(tok) < 2
+            or low in _TERM_STOPWORDS
+            or low.startswith("bv1")
+            or low in seen
+        ):
+            continue
+        seen.add(low)
+        terms.append(tok)
+        if len(terms) >= 20:
+            break
+
+    pieces: list[str] = []
+    if base:
+        pieces.append(base)
+    if title:
+        short_title = title[:60]
+        pieces.append(f"标题：{short_title}。")
+    if part and part != title:
+        pieces.append(f"分P：{part[:30]}。")
+    if terms:
+        pieces.append("术语：" + "、".join(terms) + "。")
+
+    combined = "".join(pieces)
+    if len(combined) > max_chars:
+        combined = combined[: max_chars - 1].rstrip("、，, ") + "。"
+    return combined
 
 
 def _video_cache_dir(cfg: dict[str, Any], bvid: str, page_num: int) -> Path:
     folder = f"{bvid}_p{page_num}" if page_num > 1 else bvid
     out_dir = Path(cfg["cache_dir"]) / folder
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if not out_dir.is_dir():
+        out_dir.mkdir(parents=True, exist_ok=True)
     return out_dir
 
 
@@ -57,6 +120,7 @@ def watch_video(
     backend_name: str | None = None,
     language: str | None = None,
     subtitle_max_chars: int = 120000,
+    asr_prompt: str | None = None,
 ) -> dict[str, Any]:
     cfg = cfg or load_config()
     bili_cfg = cfg.get("bilibili") or {}
@@ -112,7 +176,17 @@ def watch_video(
                     bvid, page_num, out_dir, sessdata=sessdata, cid=cid
                 )
                 lang = language or asr_cfg.get("language") or "auto"
-                prompt = asr_cfg.get("prompt") or ""
+                base_prompt = (
+                    asr_prompt
+                    if asr_prompt is not None
+                    else (asr_cfg.get("prompt") or "")
+                )
+                use_ctx = bool(asr_cfg.get("context_prompt", True))
+                prompt = (
+                    build_asr_context_prompt(base_prompt, meta)
+                    if (use_ctx and asr_prompt is None)
+                    else base_prompt
+                )
                 asr_srt = backend.transcribe(
                     wav_path, out_dir, language=lang, prompt=prompt
                 )
@@ -129,28 +203,47 @@ def watch_video(
         else:
             notes.append(f"ASR ({backend.name}) unavailable: {detail}")
 
+    is_asr_transcript = sub_source.startswith("asr:") or bool(
+        sub_files and sub_files[0].name.lower().startswith("asr_")
+    )
+
     compact_text = ""
     truncated = False
     compact_path: Path | None = None
     if sub_files:
-        full_compact = compact_srt(sub_files[0], seg_sec=60)
         compact_path = out_dir / "transcript_compact.txt"
-        compact_path.write_text(full_compact, encoding="utf-8")
+        if sub_source == "cache" and compact_path.is_file() and not force:
+            full_compact = compact_path.read_text(encoding="utf-8")
+        else:
+            full_compact = compact_srt(sub_files[0], seg_sec=60)
+            try:
+                compact_path.write_text(full_compact, encoding="utf-8")
+            except OSError:
+                pass
         if len(full_compact) > subtitle_max_chars:
             compact_text = full_compact[:subtitle_max_chars]
             truncated = True
         else:
             compact_text = full_compact
 
-    # 2. Login-free sprite contact sheets
+    # 2. Login-free sprite contact sheets (with burned mm:ss timestamps)
     sprite_files: list[Path] = []
     sprite_cells: int | None = None
     sprite_grid = (10, 10)
+    sprites_annotated = False
     if with_sprites and cid:
         cached_sprites = sorted(out_dir.glob("sprite_*.jpg"))
         if cached_sprites and not force:
             sprite_files = cached_sprites
-            sprite_cells = count_sprite_cells(sprite_files, 10, 10)
+            sp_meta = load_sprites_meta(out_dir)
+            if sp_meta:
+                grid = sp_meta.get("grid")
+                if isinstance(grid, list) and len(grid) == 2:
+                    sprite_grid = (int(grid[0]), int(grid[1]))
+                sprite_cells = sp_meta.get("active_cells")
+                sprites_annotated = bool(sp_meta.get("timestamps_annotated"))
+            else:
+                sprite_cells = count_sprite_cells(sprite_files, 10, 10)
         else:
             sprite_files, sprite_cells, sprite_grid = fetch_sprites(
                 bvid,
@@ -158,7 +251,11 @@ def watch_video(
                 out_dir,
                 client,
                 max_sheets=int(bili_cfg.get("max_sprite_sheets") or 6),
+                duration=duration,
+                annotate_timestamps=True,
             )
+            sp_meta = load_sprites_meta(out_dir)
+            sprites_annotated = bool(sp_meta.get("timestamps_annotated"))
 
     # 3. Login-free danmaku
     danmaku_path: Path | None = None
@@ -192,6 +289,7 @@ def watch_video(
         "auth_mode": "cookie" if client.has_cookie else "guest",
         "out_dir": str(out_dir.resolve()),
         "subtitle_source": sub_source,
+        "is_asr_transcript": is_asr_transcript,
         "subtitle_files": [str(p.resolve()) for p in sub_files],
         "compact_transcript_path": str(compact_path.resolve()) if compact_path else "",
         "transcript": compact_text,
@@ -199,6 +297,7 @@ def watch_video(
         "sprite_files": [str(p.resolve()) for p in sprite_files],
         "sprite_cells": sprite_cells,
         "sprite_grid": sprite_grid,
+        "sprites_annotated": sprites_annotated,
         "danmaku_path": str(danmaku_path.resolve()) if danmaku_path else "",
         "danmaku_count": danmaku_count,
         "notes": notes,
@@ -210,6 +309,11 @@ def capture_video_frames(
     timestamps: str | list[str | int | float],
     cfg: dict[str, Any] | None = None,
     max_height: int | None = None,
+    export_dir: str | Path | None = None,
+    names: str | list[str] | None = None,
+    contact_sheet: bool | None = None,
+    force: bool = False,
+    max_frames: int = 8,
 ) -> dict[str, Any]:
     cfg = cfg or load_config()
     bili_cfg = cfg.get("bilibili") or {}
@@ -233,6 +337,7 @@ def capture_video_frames(
         except Exception:
             cid = None
     secs = parse_timestamps(timestamps)
+    parsed_names = parse_names(names)
     return capture_frames(
         bvid=bvid,
         page_num=page_num,
@@ -240,7 +345,12 @@ def capture_video_frames(
         out_dir=out_dir,
         max_height=height,
         sessdata=sessdata,
+        max_frames=max_frames,
         cid=cid,
+        export_dir=Path(export_dir) if export_dir else None,
+        names=parsed_names,
+        contact_sheet=contact_sheet,
+        force=force,
     )
 
 
@@ -289,7 +399,11 @@ def render_fetch_report(res: dict[str, Any]) -> str:
         f"Cache: {res['out_dir']}",
     ]
     if res.get("desc"):
-        short_desc = res["desc"].replace("\n", " ")[:200]
+        raw_desc = res["desc"].replace("\n", " ")
+        if len(raw_desc) > 1000:
+            short_desc = raw_desc[:1000] + "... (full desc in metadata.json)"
+        else:
+            short_desc = raw_desc
         lines.append(f"Desc: {short_desc}")
     if res.get("notes"):
         lines.append("Notes: " + " ; ".join(res["notes"]))
@@ -299,6 +413,10 @@ def render_fetch_report(res: dict[str, Any]) -> str:
         lines.append(
             f"## Transcript (source: {res['subtitle_source']}, compact 1 line/min)"
         )
+        if res.get("is_asr_transcript"):
+            lines.append(
+                "(Note: ASR transcript — verify English/proper nouns and key numbers against Title/Desc or slides.)"
+            )
         lines.append(res["transcript"])
         if res["transcript_truncated"]:
             lines.append(
@@ -312,7 +430,13 @@ def render_fetch_report(res: dict[str, Any]) -> str:
         cells = res.get("sprite_cells")
         dur = res["duration"] or 0
         gx, gy = res.get("sprite_grid") or (10, 10)
-        if cells and dur:
+        if res.get("sprites_annotated"):
+            cell_info = f", {cells} active cells" if cells else ""
+            lines.append(
+                f"## Sprite Sheets ({len(res['sprite_files'])} jpg, {gx}x{gy} grid{cell_info}, "
+                f"mm:ss timestamps burned into each cell)"
+            )
+        elif cells and dur:
             lines.append(
                 f"## Sprite Sheets ({len(res['sprite_files'])} jpg, {gx}x{gy} grid, "
                 f"{cells} active cells; cell k ~= k * {dur} / {cells}s)"
@@ -331,20 +455,41 @@ def render_fetch_report(res: dict[str, Any]) -> str:
     lines += [
         "",
         "Next step: if you need to read slides/code/charts, inspect sprite JPG(s) "
-        "to locate timestamps, then run `frames` with `--at mm:ss,mm:ss` for 1-3 crisp frames.",
+        "to locate timestamps, then run `frames` with `--at mm:ss,mm:ss` (add `--out <dir>` to export directly).",
     ]
     return "\n".join(lines)
 
 
 def render_frames_report(res: dict[str, Any]) -> str:
+    height = res["max_height"]
+    cap_note = (
+        " (guest 480p cap; set optional secondary-account BILI_SESSDATA for 1080p)"
+        if res.get("auth_mode") == "guest" and height and height <= 480
+        else ""
+    )
     lines = [
         f"# Captured Frames: {res['bvid']} (p={res['page']})",
-        f"Auth mode: {res['auth_mode']} | Target max height: {res['max_height']}p",
+        f"Auth mode: {res['auth_mode']} | Actual max height: {height}p{cap_note}",
     ]
+    if res.get("export_dir"):
+        lines.append(f"Exported to: {res['export_dir']}")
+    if res.get("contact_sheet"):
+        lines.append(
+            f"Contact sheet (1-image verification preview): {res['contact_sheet']}"
+        )
+    if res.get("truncated_timestamps"):
+        lines.append(
+            f"Note: {res['truncated_timestamps']} extra timestamp(s) omitted by max_frames cap."
+        )
     for item in res["frames"]:
         if item["ok"]:
+            dims = (
+                f"{item['width']}x{item['height']}, "
+                if item.get("width") and item.get("height")
+                else ""
+            )
             lines.append(
-                f"  - [{item['timestamp']}] {item['path']} ({item['method']})"
+                f"  - [{item['timestamp']}] {item['path']} ({dims}{item['method']})"
             )
         else:
             lines.append(f"  - [{item['timestamp']}] FAILED")

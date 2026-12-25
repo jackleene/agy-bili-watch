@@ -10,6 +10,7 @@
     "backend": "whisper_cpp",
     "language": "auto",
     "prompt": "以下是普通话的句子，包含标点符号。",
+    "context_prompt": true,
     "backends": {
       "whisper_cpp": {
         "executable": "/path/to/whisper-cli-or-main",

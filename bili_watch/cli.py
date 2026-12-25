@@ -32,6 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Token-efficient Bilibili video comprehension CLI.",
     )
     parser.add_argument("--config", help="Path to config JSON file")
+    parser.add_argument("--cache-dir", help="Override cache directory path")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_fetch = sub.add_parser(
@@ -45,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fetch.add_argument("--force", action="store_true", help="Ignore local cache and re-fetch")
     p_fetch.add_argument("--backend", help="Override ASR backend name")
     p_fetch.add_argument("--lang", help="Override ASR language (e.g., auto, zh, en)")
+    p_fetch.add_argument("--prompt", help="Override ASR initial prompt")
     p_fetch.add_argument("--max-chars", type=int, default=120000, help="Inline transcript char cap")
     p_fetch.add_argument("--json", action="store_true", dest="as_json", help="Output JSON")
 
@@ -64,6 +66,40 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Target max video height (default 1080; 1080p requires SESSDATA)",
     )
+    p_frames.add_argument(
+        "--out",
+        default=None,
+        help="Optional target directory to directly export captured JPGs",
+    )
+    p_frames.add_argument(
+        "--names",
+        default=None,
+        help="Optional comma-separated filenames matching --at order when using --out",
+    )
+    p_frames.add_argument(
+        "--max-frames",
+        type=int,
+        default=8,
+        help="Max frames per call (default 8)",
+    )
+    p_frames.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-capture frames even if already cached",
+    )
+    sheet_group = p_frames.add_mutually_exclusive_group()
+    sheet_group.add_argument(
+        "--contact-sheet",
+        action="store_true",
+        default=None,
+        help="Always generate a 1-image labeled preview sheet of captured frames",
+    )
+    sheet_group.add_argument(
+        "--no-contact-sheet",
+        action="store_false",
+        dest="contact_sheet",
+        help="Disable automatic contact-sheet preview for 3+ frames",
+    )
     p_frames.add_argument("--json", action="store_true", dest="as_json", help="Output JSON")
 
     p_check = sub.add_parser(
@@ -80,6 +116,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
+    if args.cache_dir:
+        from pathlib import Path
+
+        cfg["cache_dir"] = str(Path(args.cache_dir).resolve())
 
     try:
         if args.command == "fetch":
@@ -93,6 +133,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 backend_name=args.backend,
                 language=args.lang,
                 subtitle_max_chars=args.max_chars,
+                asr_prompt=args.prompt,
             )
             if args.as_json:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -106,6 +147,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 timestamps=args.at,
                 cfg=cfg,
                 max_height=args.height,
+                export_dir=args.out,
+                names=args.names,
+                contact_sheet=args.contact_sheet,
+                force=args.force,
+                max_frames=args.max_frames,
             )
             if args.as_json:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
